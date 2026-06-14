@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KV Cache Calculator</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>KV Cache Calculator</h1>
+      <p>估算大模型推理时 KV Cache 显存/内存占用</p>
+    </header>
+
+    <div id="error-msg"></div>
+
+    <div class="main-grid">
+      <!-- Input panel -->
+      <div class="card">
+        <h2>输入参数</h2>
+
+        <div class="form-group">
+          <label for="model-select">模型选择</label>
+          <select id="model-select"></select>
+        </div>
+
+        <!-- Model info card -->
+        <div class="info-grid">
+          <div class="info-item"><span class="label">模型</span><span class="value" id="info-name">—</span></div>
+          <div class="info-item"><span class="label">参数量</span><span class="value" id="info-params">—</span></div>
+          <div class="info-item" style="display:none"><span class="label">激活参数量</span><span class="value" id="info-active-params">—</span></div>
+          <div class="info-item"><span class="label">架构</span><span class="value" id="info-arch">—</span></div>
+          <div class="info-item"><span class="label">Total Layers</span><span class="value" id="info-layers">—</span></div>
+          <div class="info-item"><span class="label">KV Cache Layers</span><span class="value" id="info-kv-layers">—</span></div>
+          <div class="info-item"><span class="label">Hidden Size</span><span class="value" id="info-hidden">—</span></div>
+          <div class="info-item"><span class="label">Attention Heads</span><span class="value" id="info-attn">—</span></div>
+          <div class="info-item"><span class="label">KV Heads</span><span class="value" id="info-kv">—</span></div>
+          <div class="info-item"><span class="label">Head Dim</span><span class="value" id="info-headdim">—</span></div>
+          <div class="info-item"><span class="label">Native Context</span><span class="value" id="info-ctx">—</span></div>
+        </div>
+
+        <!-- Hybrid attention warning -->
+        <div id="hybrid-warning" class="warning-box" style="display:none;">
+          ⚠ 该模型可能是 hybrid attention。当前工具只计算 full attention 层的标准 KV Cache，不包含 linear attention / recurrent state / 其他特殊缓存。
+        </div>
+
+        <!-- Custom model section -->
+        <div id="custom-section" style="display:none;">
+          <h3 class="section-title">自定义模型</h3>
+
+          <div class="custom-form-grid">
+            <div class="form-group">
+              <label for="custom-name">模型名称</label>
+              <input type="text" id="custom-name" placeholder="e.g. MyModel-7B">
+            </div>
+            <div class="form-group">
+              <label for="custom-arch">架构</label>
+              <input type="text" id="custom-arch" placeholder="e.g. Dense / GQA">
+            </div>
+            <div class="form-group">
+              <label for="input-params-b">参数量 (B)</label>
+              <input type="number" id="input-params-b" placeholder="e.g. 7" step="0.1" min="0">
+            </div>
+            <div class="form-group">
+              <label for="custom-active-params">激活参数量 (B)，可选</label>
+              <input type="number" id="custom-active-params" placeholder="MoE only, e.g. 3" step="0.1" min="0">
+            </div>
+            <div class="form-group">
+              <label for="input-layers">总层数 Layers</label>
+              <input type="number" id="input-layers" placeholder="e.g. 64" min="1">
+            </div>
+            <div class="form-group">
+              <label for="input-kv-cache-layers">KV Cache Layers</label>
+              <input type="number" id="input-kv-cache-layers" placeholder="e.g. 64 (默认等于 layers)" min="1">
+            </div>
+            <div class="form-group">
+              <label for="input-hidden-size">Hidden Size</label>
+              <input type="number" id="input-hidden-size" placeholder="e.g. 4096" min="1">
+            </div>
+            <div class="form-group">
+              <label for="input-attn-heads">Attention Heads</label>
+              <input type="number" id="input-attn-heads" placeholder="e.g. 32" min="1">
+            </div>
+            <div class="form-group">
+              <label for="input-kv-heads">KV Heads</label>
+              <input type="number" id="input-kv-heads" placeholder="e.g. 8" min="1">
+            </div>
+            <div class="form-group">
+              <label for="input-head-dim">Head Dim</label>
+              <input type="number" id="input-head-dim" placeholder="e.g. 128" min="1">
+            </div>
+            <div class="form-group">
+              <label for="custom-native-context">Native Context</label>
+              <input type="number" id="custom-native-context" placeholder="e.g. 32768" min="0">
+            </div>
+            <div class="form-group">
+              <label for="custom-note">备注</label>
+              <input type="text" id="custom-note" placeholder="可选说明">
+            </div>
+          </div>
+
+          <div class="button-group">
+            <button class="btn btn-primary" id="btn-apply-custom">使用该配置立即计算</button>
+            <button class="btn btn-primary" id="btn-save-custom">保存为自定义模型</button>
+          </div>
+          <div class="button-group">
+            <button class="btn btn-secondary" id="btn-copy-as-custom">用当前模型复制</button>
+            <button class="btn btn-secondary" id="btn-clear-custom">清空表单</button>
+            <button class="btn btn-danger" id="btn-delete-custom" style="display:none;">删除此自定义模型</button>
+          </div>
+          <div id="custom-hint" class="hint-box" style="display:none;"></div>
+
+          <h3 class="section-title" style="margin-top:20px;">从 config.json 导入</h3>
+          <div class="form-group">
+            <label for="config-json-input">粘贴 Hugging Face / ModelScope config.json</label>
+            <textarea id="config-json-input" rows="8" placeholder='粘贴 config.json 内容，例如：&#10;{&#10;  "num_hidden_layers": 64,&#10;  "hidden_size": 5120,&#10;  "num_attention_heads": 64,&#10;  "num_key_value_heads": 8,&#10;  "head_dim": 128&#10;}'></textarea>
+          </div>
+          <button class="btn btn-primary" id="btn-parse-config">解析 config.json</button>
+        </div>
+
+        <div class="form-group">
+          <label for="calc-mode-select">计算口径 / Calculation Mode</label>
+          <select id="calc-mode-select">
+            <option value="hybrid" selected>Hybrid 精确口径：只计算 full_attention 层的标准 KV Cache</option>
+            <option value="all_layers">保守全层口径：假设所有 layers 都有标准 KV Cache</option>
+          </select>
+        </div>
+
+        <div class="form-group" style="margin-top:15px;">
+          <label for="input-batch">Batch Size</label>
+          <input type="number" id="input-batch" value="1" min="1">
+        </div>
+
+        <div class="form-group">
+          <label for="input-cached-tokens">Cached Tokens</label>
+          <input type="number" id="input-cached-tokens" value="4096" min="0">
+        </div>
+
+        <div class="form-group">
+          <label for="precision-select">KV Cache Precision</label>
+          <select id="precision-select">
+            <option value="fp32">fp32 (4 bytes)</option>
+            <option value="bf16">bf16 (2 bytes)</option>
+            <option value="fp16" selected>fp16 (2 bytes)</option>
+            <option value="fp8">fp8 (1 byte)</option>
+            <option value="int8">int8 (1 byte)</option>
+            <option value="int4">int4 (0.5 bytes)</option>
+          </select>
+        </div>
+
+        <div class="button-group">
+          <button class="btn btn-primary" id="btn-copy">复制结果</button>
+          <button class="btn btn-secondary" id="btn-reset">重置默认</button>
+        </div>
+      </div>
+
+      <!-- Results panel -->
+      <div id="results"></div>
+    </div>
+
+    <!-- Verification examples -->
+    <div class="card" style="margin-top:20px;">
+      <h2>核验样例</h2>
+      <div class="explanation">
+        <h3>样例 1：Qwen3-32B / fp16 / 1 token / Hybrid 精确口径</h3>
+        <pre>layers=64, kvCacheLayers=64, kvHeads=8, headDim=128, bytes=2
+因为 kvCacheLayers = layers，两种口径结果相同
+per_layer_per_token = 2 × 8 × 128 × 2 = 4096 B = 4 KiB
+per_token_all = 4096 × 64 = 262144 B = 256 KiB
+total = 256 KiB</pre>
+
+        <h3>样例 2：Qwen3-32B / fp16 / 32768 tokens</h3>
+        <pre>total = 2 × 64 × 8 × 128 × 2 × 32768
+      = 8589934592 B = 8 GiB</pre>
+
+        <h3>样例 3：Qwen3.5-35B-A3B / fp16 / 1 token / Hybrid 精确口径</h3>
+        <pre>layers=40, kvCacheLayers=10, kvHeads=2, headDim=256, bytes=2
+effectiveKvLayers = 10
+per_layer = 2 × 2 × 256 × 2 = 2048 B = 2 KiB
+per_token = 2048 × 10 = 20480 B = 20 KiB
+total = 20 KiB</pre>
+
+        <h3>样例 4：Qwen3.5-35B-A3B / fp16 / 1 token / 保守全层口径</h3>
+        <pre>layers=40, kvCacheLayers=10, kvHeads=2, headDim=256, bytes=2
+effectiveKvLayers = layers = 40
+per_layer = 2 × 2 × 256 × 2 = 2048 B = 2 KiB
+per_token = 2048 × 40 = 81920 B = 80 KiB
+total = 80 KiB</pre>
+        <p><em>注意：如果算出 432 KB，说明公式或字段解析错误。</em></p>
+
+        <h3>样例 5：Qwen3.5-35B-A3B / fp16 / 262144 tokens / Hybrid 精确口径</h3>
+        <pre>per_token = 20 KiB
+total = 20 KiB × 262144 = 5368709120 B = 5 GiB</pre>
+
+        <h3>样例 6：Qwen3.5-35B-A3B / fp16 / 262144 tokens / 保守全层口径</h3>
+        <pre>per_token = 80 KiB
+total = 80 KiB × 262144 = 21474836480 B = 20 GiB</pre>
+
+        <h3>样例 7：Qwen3.5-27B / fp16 / 1 token / Hybrid 精确口径</h3>
+        <pre>layers=64, kvCacheLayers=16, kvHeads=4, headDim=256, bytes=2
+effectiveKvLayers = 16
+per_layer = 2 × 4 × 256 × 2 = 4096 B = 4 KiB
+per_token = 4096 × 16 = 65536 B = 64 KiB
+total = 64 KiB</pre>
+
+        <h3>样例 8：Qwen3.5-27B / fp16 / 1 token / 保守全层口径</h3>
+        <pre>layers=64, kvCacheLayers=16, kvHeads=4, headDim=256, bytes=2
+effectiveKvLayers = layers = 64
+per_layer = 2 × 4 × 256 × 2 = 4096 B = 4 KiB
+per_token = 4096 × 64 = 262144 B = 256 KiB
+total = 256 KiB</pre>
+        <p><em>重要：Qwen3.5-27B 在保守全层口径下和 Qwen3-32B 一样是 256 KiB/token，但 Hybrid 精确口径下是 64 KiB/token。</em></p>
+      </div>
+    </div>
+
+    <footer>
+      <p>KV Cache Calculator &mdash; 纯前端，无后端依赖</p>
+      <p>公式：<code>kv = 2 × effectiveKvLayers × kvHeads × headDim × bytes × batch × cached_tokens</code></p>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
